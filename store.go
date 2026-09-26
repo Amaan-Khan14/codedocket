@@ -47,6 +47,13 @@ func Update(path string, mutate func(*Store) error) error {
 	}
 	defer lock.release()
 
+	// Self-heal stores created before the locking feature: their .gitignore
+	// predates .knowledge.lock, and record/dispute never run the ensure that
+	// note does — so the lock file showed up as untracked noise in git
+	// status on every pre-existing store. Best-effort: a stale ignore line
+	// is cosmetic, never a reason to fail the write.
+	_ = EnsureStoreGitignore(filepath.Dir(path))
+
 	s, err := Load(path)
 	if err != nil {
 		return err
