@@ -243,6 +243,15 @@ func installBinary(srcPath, target string) error {
 	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 		return err
 	}
+	// A symlink at the target is managed by something else — in practice
+	// npm's global launcher, whose default prefix ~/.local places it at
+	// exactly this path. OpenFile follows symlinks, so "replacing" it would
+	// truncate whatever the link points at (the npm package's JS launcher),
+	// and a static copy over it would take the path out of npm's control.
+	// Refuse: the caller warns and points configs at the existing launcher.
+	if info, err := os.Lstat(target); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("%s is a symlink (likely an npm-managed launcher); not overwriting it — keep upgrades via that package manager, or rerun with --skip-install", target)
+	}
 	if same, err := sameFile(srcPath, target); err == nil && same {
 		return nil
 	}

@@ -361,6 +361,50 @@ func TestInstallBinarySamePathNoTruncation(t *testing.T) {
 	}
 }
 
+func TestInstallBinaryRefusesSymlinkTarget(t *testing.T) {
+	dir := t.TempDir()
+	decoy := filepath.Join(dir, "launcher.js")
+	payload := []byte("#!/usr/bin/env node\n// npm launcher — must survive")
+	if err := os.WriteFile(decoy, payload, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(dir, "codedocket")
+	if err := os.Symlink(decoy, target); err != nil {
+		t.Fatal(err)
+	}
+
+	// npm prefix ~/.local puts its launcher symlink at exactly the
+	// self-install target. OpenFile follows symlinks, so a naive copy
+	// truncates the JS launcher behind it — the recorded
+	// setup.self-install-vs-npm-prefix collision. It must refuse instead.
+	src := filepath.Join(dir, "codedocket-src")
+	if err := os.WriteFile(src, []byte("FAKE BINARY PAYLOAD"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	err := installBinary(src, target)
+	if err == nil {
+		t.Fatal("install onto a symlink target must fail, got nil")
+	}
+	if !strings.Contains(err.Error(), "symlink") {
+		t.Fatalf("error should explain the symlink refusal, got: %v", err)
+	}
+	after, err := os.ReadFile(decoy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(after, payload) {
+		t.Fatalf("symlink target's file was overwritten: %q", after)
+	}
+	// The link itself must still be a link pointing at the decoy.
+	info, err := os.Lstat(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode()&os.ModeSymlink == 0 {
+		t.Fatal("target is no longer a symlink")
+	}
+}
+
 func mkdir(t *testing.T, root, rel string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Join(root, rel), 0o755); err != nil {
