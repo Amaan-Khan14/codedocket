@@ -232,6 +232,24 @@
       "created": "2026-08-22T21:46:24.937013+05:30",
       "updated": "2026-09-14T01:35:33.707893+05:30"
     },
+    "mcp.resolve-error-classification": {
+      "key": "mcp.resolve-error-classification",
+      "kind": "decision",
+      "statement": "The MCP server classifies store-resolution failures: ErrNoStore gets the friendly 'run codedocket init' hint; any other failure (permission error mid-walk, vanished cwd) is reported as 'resolving store: \u003ccause\u003e' rather than masking as an onboarding problem, per the M3 Task 1 requirement that the two be classifiable.",
+      "scope": [
+        "internal/mcp/server.go"
+      ],
+      "status": "active",
+      "evidence": [
+        {
+          "session": "zcode-20260926T174723Z",
+          "note": "Implemented on fix/post-v050-review; resolution goes through a package-level resolveStore var so tests inject impractical filesystem failures (TestResolveFailureSurfacesRealCause).",
+          "at": "2026-09-26T23:17:25.323226+05:30"
+        }
+      ],
+      "created": "2026-09-26T23:17:25.323226+05:30",
+      "updated": "2026-09-26T23:17:25.323226+05:30"
+    },
     "mcp.session-provenance": {
       "key": "mcp.session-provenance",
       "kind": "decision",
@@ -619,7 +637,7 @@
     "setup.self-install-vs-npm-prefix": {
       "key": "setup.self-install-vs-npm-prefix",
       "kind": "constraint",
-      "statement": "When npm's global prefix is ~/.local, `npm install -g codedocket` places its launcher symlink at ~/.local/bin/codedocket — the exact path setup's self-install uses — replacing the standalone binary in place. On such machines the npm-managed path wins: upgrades are `npm update -g codedocket` and setup's self-install must NOT be run (it would overwrite the symlink with a static copy npm can no longer upgrade).",
+      "statement": "When npm's global prefix is ~/.local, npm install -g codedocket places its launcher symlink at ~/.local/bin/codedocket — the exact path setup's self-install uses. installBinary now refuses symlink targets outright, so setup warns and points configs at the existing npm-managed launcher instead of corrupting or capturing it; upgrades stay with npm.",
       "scope": [
         "cmd/codedocket/setup.go",
         "npm/codedocket/"
@@ -630,10 +648,15 @@
           "session": "zcode-20260913T193359Z",
           "note": "Evidence: proposal #4, session zcode-20260913T193359Z. Observed on this machine (npm prefix -g = ~/.local); generalizes to any npm prefix set to ~/.local. Hook and MCP delegation through the launcher verified working (hook stop exit 0 silent allow; MCP initialize serverInfo 0.5.0).",
           "at": "2026-09-14T02:16:04.823296+05:30"
+        },
+        {
+          "session": "zcode-20260926T174723Z",
+          "note": "Enforced in code on fix/post-v050-review; regression test TestInstallBinaryRefusesSymlinkTarget pins both the refusal and the survival of the file behind the link.",
+          "at": "2026-09-26T23:17:25.007384+05:30"
         }
       ],
       "created": "2026-09-14T02:16:04.823296+05:30",
-      "updated": "2026-09-14T02:16:04.823296+05:30"
+      "updated": "2026-09-26T23:17:25.007384+05:30"
     },
     "storage.git-as-history": {
       "key": "storage.git-as-history",
@@ -655,10 +678,11 @@
     "store.locking-design": {
       "key": "store.locking-design",
       "kind": "decision",
-      "statement": "Cross-process read-modify-write on the store goes through codedocket.Update, which holds a blocking exclusive advisory lock on \u003cstoreDir\u003e/.knowledge.lock for the whole Load→mutate→Save. The lock file is deliberately never unlinked (unlock-then-unlink races with waiters holding fds on the removed inode) — it is permanent and gitignored. Save stays lock-free and atomic; read-only paths (explore, finalize footnote) keep using Load.",
+      "statement": "Every Load→mutate→Save over shared JSON holds a blocking exclusive advisory lock for the whole critical section: the store via codedocket.Update on \u003cstoreDir\u003e/.knowledge.lock, per-session notes appends on \u003csessiondir\u003e/.notes.lock via shared acquireLockFile. Lock files are permanent (unlock-then-unlink races with waiters on the old inode) and stay gitignored — Update self-heals gitignores predating .knowledge.lock; Save stays lock-free and atomic; read-only paths use Load.",
       "scope": [
         "lock_unix.go",
         "lock_windows.go",
+        "notes.go",
         "store.go"
       ],
       "status": "active",
@@ -672,10 +696,20 @@
           "session": "zcode-20260913T193359Z",
           "note": "Session zcode-20260913T193359Z on fix/audit-issues: regression test TestUpdateConcurrentRecordsAllSurvive fails (\"lost update\") when the lock is disabled, proving coverage of the original bug. Dependency kept at zero: lock primitives are build-tagged — syscall.Flock on unix, kernel32!LockFileEx via syscall.NewLazyDLL on Windows (CI caught that LockFileEx is NOT in stdlib syscall; it lives in x/sys/windows, which the dep-free module does not use).",
           "at": "2026-09-14T01:49:03.214106+05:30"
+        },
+        {
+          "session": "zcode-20260926T174723Z",
+          "note": "Extended on fix/post-v050-review: AppendNote was the last unlocked read-modify-write; TestAppendNoteConcurrentAllSurvive pins it (passes -race).",
+          "at": "2026-09-26T23:17:25.262746+05:30"
+        },
+        {
+          "session": "zcode-20260926T174723Z",
+          "note": "fix/post-v050-review: notes locking added (TestAppendNoteConcurrentAllSurvive, -race clean) and Update now runs the best-effort gitignore ensure (TestUpdateHealsStoreGitignore).",
+          "at": "2026-09-26T23:20:36.177552+05:30"
         }
       ],
       "created": "2026-09-14T01:38:07.709547+05:30",
-      "updated": "2026-09-14T01:49:03.214106+05:30"
+      "updated": "2026-09-26T23:20:36.177552+05:30"
     },
     "structure.lazy-dirs": {
       "key": "structure.lazy-dirs",
