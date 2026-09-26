@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"encoding/json"
+	"fmt"
 	"github.com/Amaan-Khan14/codedocket"
 	"os"
 	"path/filepath"
@@ -232,5 +233,28 @@ func TestNoStore(t *testing.T) {
 
 	if !strings.Contains(string(resp), "no .codedocket store found") || !strings.Contains(string(resp), "codedocket init") {
 		t.Errorf("expected no store error with hint, got: %s", resp)
+	}
+}
+
+// A resolve failure that is NOT ErrNoStore must surface its real cause:
+// masking it as "no .codedocket store found ... run `codedocket init`"
+// sends the user chasing onboarding while the actual problem is a
+// filesystem error (permission mid-walk, cwd vanished). TASKS.md M3 Task 1
+// requires the two to be classifiable.
+func TestResolveFailureSurfacesRealCause(t *testing.T) {
+	orig := resolveStore
+	defer func() { resolveStore = orig }()
+	resolveStore = func() (string, string, error) {
+		return "", "", fmt.Errorf("checking /repo/.codedocket/knowledge.json: permission denied")
+	}
+
+	msg := `{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"codedocket_explore","arguments":{}}}`
+	resp := string(handleMessage([]byte(msg)))
+
+	if !strings.Contains(resp, "resolving store") || !strings.Contains(resp, "permission denied") {
+		t.Errorf("response should carry the real cause\ngot: %s", resp)
+	}
+	if strings.Contains(resp, "run `codedocket init`") {
+		t.Errorf("non-ErrNoStore failure must not be masked as an init hint\ngot: %s", resp)
 	}
 }

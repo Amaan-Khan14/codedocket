@@ -113,3 +113,27 @@ func containsLine(s, line string) bool {
 	}
 	return false
 }
+
+// Stores created before the locking feature carry a .gitignore that only
+// knows sessions/ — and record/dispute never run the ensure that note does,
+// so .knowledge.lock showed up as untracked noise in git status. The first
+// Update after the upgrade must heal the gitignore.
+func TestUpdateHealsStoreGitignore(t *testing.T) {
+	path := lockedStoreFixture(t)
+	dir := filepath.Dir(path)
+	if err := os.WriteFile(filepath.Join(dir, ".gitignore"), []byte("sessions/\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := Update(path, func(*Store) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+
+	b, err := os.ReadFile(filepath.Join(dir, ".gitignore"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !containsLine(string(b), ".knowledge.lock") {
+		t.Fatalf(".knowledge.lock still not ignored after Update:\n%s", b)
+	}
+}

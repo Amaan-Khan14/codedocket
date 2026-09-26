@@ -47,6 +47,13 @@ func Update(path string, mutate func(*Store) error) error {
 	}
 	defer lock.release()
 
+	// Self-heal stores created before the locking feature: their .gitignore
+	// predates .knowledge.lock, and record/dispute never run the ensure that
+	// note does — so the lock file showed up as untracked noise in git
+	// status on every pre-existing store. Best-effort: a stale ignore line
+	// is cosmetic, never a reason to fail the write.
+	_ = EnsureStoreGitignore(filepath.Dir(path))
+
 	s, err := Load(path)
 	if err != nil {
 		return err
@@ -68,7 +75,14 @@ type storeLock struct{ f *os.File }
 // EnsureStoreGitignore keeps it out of git, and the OS releases the lock when
 // the process exits, so crashed writers leave no stale lock behind.
 func acquireStoreLock(knowledgePath string) (*storeLock, error) {
-	lockPath := filepath.Join(filepath.Dir(knowledgePath), ".knowledge.lock")
+	return acquireLockFile(filepath.Join(filepath.Dir(knowledgePath), ".knowledge.lock"))
+}
+
+// acquireLockFile blocks until it holds an exclusive advisory lock on
+// lockPath (created if needed), using the same kernel mechanics as the
+// store lock. Any read-modify-write sequence over a shared JSON file — the
+// store, per-session notes — must hold one for its whole critical section.
+func acquireLockFile(lockPath string) (*storeLock, error) {
 	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o644)
 	if err != nil {
 		return nil, fmt.Errorf("opening lock file: %w", err)

@@ -97,6 +97,12 @@ func FindPendingSession(storeDir, name string) (string, error) {
 // the session lazily on first use. Returns the note's sequential ID. The
 // caller chooses the id policy: CLI reuses the newest pending session
 // (FindPendingSession), MCP uses its initialize-time session id.
+//
+// The load→append→save cycle runs under an exclusive advisory lock on
+// <sessiondir>/.notes.lock — the same discipline as the store's Update.
+// Two concurrent note writers (two CLI invocations, or a CLI racing an MCP
+// server in the same session) would otherwise lose notes to
+// last-writer-wins, the exact class of bug the store lock fixed.
 func AppendNote(storeDir, sessionID, text string, paths []string, at time.Time) (int, error) {
 	if strings.TrimSpace(text) == "" {
 		return 0, fmt.Errorf("note text is required")
@@ -105,6 +111,12 @@ func AppendNote(storeDir, sessionID, text string, paths []string, at time.Time) 
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return 0, fmt.Errorf("creating session dir: %w", err)
 	}
+	lock, err := acquireLockFile(filepath.Join(dir, ".notes.lock"))
+	if err != nil {
+		return 0, fmt.Errorf("locking session notes: %w", err)
+	}
+	defer lock.release()
+
 	sf, err := loadSessionFile(filepath.Join(dir, "notes.json"), sessionID)
 	if err != nil {
 		return 0, err

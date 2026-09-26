@@ -2,9 +2,11 @@ package codedocket
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -212,5 +214,47 @@ func TestEnsureStoreGitignoreIdempotent(t *testing.T) {
 	got, _ := os.ReadFile(filepath.Join(store, ".gitignore"))
 	if !strings.Contains(string(got), "*.lock") || strings.Count(string(got), "sessions/") != 1 {
 		t.Fatalf("foreign content mishandled: %q", got)
+	}
+}
+
+// The regression test for the notes lost-update bug: N concurrent AppendNote
+// calls to the same session must all survive with unique sequential IDs.
+// Before the per-session lock this was last-writer-wins — concurrent writers
+// loaded the same notes.json snapshot and silently dropped each other's
+// notes on save, the same class of bug the store lock fixed for
+// knowledge.json.
+func TestAppendNoteConcurrentAllSurvive(t *testing.T) {
+	store := noteFixtureDir(t)
+	id := NewSessionID("cli")
+	const writers = 16
+
+	var wg sync.WaitGroup
+	errs := make(chan error, writers)
+	for i := 0; i < writers; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			if _, err := AppendNote(store, id,
+				fmt.Sprintf("concurrent writer probe %d", i), nil, time.Now()); err != nil {
+				errs <- fmt.Errorf("writer %d: %w", i, err)
+			}
+		}(i)
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatal(err)
+	}
+
+	sf := readNotes(t, store, id)
+	if len(sf.Notes) != writers {
+		t.Fatalf("lost updates: %d notes survived, want %d", len(sf.Notes), writers)
+	}
+	seen := map[int]bool{}
+	for _, n := range sf.Notes {
+		if n.ID < 1 || n.ID > writers || seen[n.ID] {
+			t.Fatalf("note IDs must be unique in 1..%d, got %d", writers, n.ID)
+		}
+		seen[n.ID] = true
 	}
 }

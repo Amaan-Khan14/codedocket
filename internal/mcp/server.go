@@ -3,6 +3,7 @@ package mcp
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/Amaan-Khan14/codedocket"
 	"io"
@@ -39,6 +40,11 @@ var clientName string // captured from initialize
 // BOTH the notes scratch dir and record/dispute provenance defaults, so
 // finalize can join records to sessions exactly (mcp.session-provenance).
 var sessionID string
+
+// resolveStore is the store resolver used by every tool call. A variable so
+// tests can inject failures that are impractical to arrange on real
+// filesystems (e.g. a permission error mid-walk).
+var resolveStore = codedocket.ResolveStore
 
 // ServerInfoVersion is reported in the initialize handshake; stamped by
 // release builds via ldflags.
@@ -238,10 +244,16 @@ func handleToolsCall(id *json.RawMessage, params json.RawMessage) []byte {
 	}
 
 	// Resolve the store fresh for EVERY call: the file is shared mutable
-	// state and other sessions may write between our calls.
-	storeDir, knowledgePath, err := codedocket.ResolveStore()
+	// state and other sessions may write between our calls. No store is the
+	// expected onboarding state and gets the init hint; any other failure
+	// (permission error mid-walk, cwd vanished) must surface its real cause
+	// instead of masking as "run codedocket init".
+	storeDir, knowledgePath, err := resolveStore()
 	if err != nil {
-		return toolError(id, "no .codedocket store found walking up from cwd; run `codedocket init`")
+		if errors.Is(err, codedocket.ErrNoStore) {
+			return toolError(id, "no .codedocket store found walking up from cwd; run `codedocket init`")
+		}
+		return toolError(id, fmt.Sprintf("resolving store: %v", err))
 	}
 
 	switch req.Name {

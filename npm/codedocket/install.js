@@ -22,7 +22,14 @@ const archivePath = path.join(tmpDir, archiveName);
 const extractDir = path.join(tmpDir, "extract");
 const exe = platform === "windows" ? "codedocket.exe" : "codedocket";
 
+// Socket-inactivity bound for the release download. Without it a stalled
+// connection hangs postinstall forever with no diagnostic — installers must
+// fail loudly so npm shows the error and the vendor fallback can be
+// considered.
+const DOWNLOAD_TIMEOUT_MS = 60_000;
+
 main().catch((err) => {
+  fs.rmSync(tmpDir, { recursive: true, force: true });
   console.error(`CodeDocket install failed: ${err.message}`);
   process.exit(1);
 });
@@ -77,7 +84,12 @@ function download(url, destination) {
     const request = https.get(url, (response) => {
       if ([301, 302, 303, 307, 308].includes(response.statusCode)) {
         response.resume();
-        download(response.headers.location, destination).then(resolve, reject);
+        const location = response.headers.location;
+        if (!location) {
+          reject(new Error(`download ${url} redirected without a location header`));
+          return;
+        }
+        download(new URL(location, url).href, destination).then(resolve, reject);
         return;
       }
 
@@ -93,6 +105,11 @@ function download(url, destination) {
       file.on("error", reject);
     });
 
+    // setTimeout on a request is socket inactivity, not total elapsed time —
+    // a slow-but-moving download still finishes, a dead one fails in 60s.
+    request.setTimeout(DOWNLOAD_TIMEOUT_MS, () => {
+      request.destroy(new Error(`download stalled for over ${DOWNLOAD_TIMEOUT_MS / 1000}s: ${url}`));
+    });
     request.on("error", reject);
   });
 }
